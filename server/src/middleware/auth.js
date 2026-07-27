@@ -1,0 +1,60 @@
+const jwt = require('jsonwebtoken');
+const winston = require('winston');
+
+// Logger for security events
+const logger = winston.createLogger({
+    level: 'warn',
+    format: winston.format.json(),
+    transports: [
+        new winston.transports.File({ filename: 'security_events.log' })
+    ]
+});
+
+const User = require('../models/User');
+
+// Protect routes
+const protect = async (req, res, next) => {
+    let token;
+
+    if (req.headers.authorization && req.headers.authorization.startsWith('Bearer')) {
+        token = req.headers.authorization.split(' ')[1];
+    } else if (req.cookies.token) {
+        token = req.cookies.token;
+    }
+
+    if (!token) {
+        return res.status(401).json({ success: false, message: 'Not authorized to access this route' });
+    }
+
+    try {
+        // Verify token
+        const decoded = jwt.verify(token, process.env.JWT_SECRET);
+        req.user = await User.findById(decoded.id);
+        
+        if (!req.user) {
+            return res.status(401).json({ success: false, message: 'User no longer exists' });
+        }
+        
+        next();
+    } catch (err) {
+        logger.warn(`Failed login attempt from IP: ${req.ip} - Reason: Invalid Token`);
+        return res.status(401).json({ success: false, message: 'Not authorized to access this route' });
+    }
+};
+
+
+// Grant access to specific roles
+const authorize = (...roles) => {
+    return (req, res, next) => {
+        if (!roles.includes(req.user.role)) {
+            logger.warn(`Unauthorized access attempt from User: ${req.user.id} (Role: ${req.user.role}) for Roles: ${roles}`);
+            return res.status(403).json({
+                success: false,
+                message: `User role ${req.user.role} is not authorized to access this route`
+            });
+        }
+        next();
+    };
+};
+
+module.exports = { protect, authorize };
